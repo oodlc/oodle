@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { AnswerResponse, ErrorResponse, GapDetailResponse, GapsResponse } from '../src/shared/protocol.ts';
-import { as, CANCEL_RULE, gapById, mockAccessJwks, PERMISSION, rows, SORT, seedDemo, setupProject, sync, WORDING } from './helpers.ts';
+import { as, CANCEL_RULE, gapById, HELD, heldGap, mockAccessJwks, PERMISSION, rows, SORT, seedDemo, setupProject, sync, WORDING } from './helpers.ts';
 
 beforeAll(mockAccessJwks);
 
@@ -33,6 +33,18 @@ describe('answering a gap', () => {
     expect((await post(WORDING, { dont_care: true, version: 1 })).status).toBe(201);
     const dismissed = (await (await post(CANCEL_RULE, { dismiss: true, version: 1 })).json()) as AnswerResponse;
     expect(dismissed.gap.status).toBe('dismissed');
+  });
+
+  it('takes a decision on a held one, never a shrug', async () => {
+    const { project, token } = await setupProject({ [ADA]: 'answerer' });
+    await sync(project, token, { push: { gaps: [heldGap()] } });
+    const post = (body: unknown) => as(ADA).post(`/projects/${project}/gaps/${HELD}/answer`, body);
+    for (const shrug of [{ dont_care: true }, { dismiss: true }, { option: 'dont_care' }]) {
+      const res = await post({ ...shrug, version: 1 });
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as ErrorResponse).message).toMatch(/keep it, or say what it should be instead/);
+    }
+    expect((await post({ option: 'b', version: 1 })).status).toBe(201);
   });
 
   it('returns 409 with the current gap when the version is stale', async () => {

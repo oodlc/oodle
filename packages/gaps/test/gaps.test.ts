@@ -4,10 +4,10 @@ import { join } from 'node:path';
 import { readCompiled, scriptedModel } from '@oodle/compile';
 import { cluster, diffRuns } from '@oodle/diff';
 import { loadBuild, runScenarios, type Scenario } from '@oodle/sim';
-import { loadConfig, loadSpec, specHash } from '@oodle/spec';
+import { type Judgement, loadConfig, loadSpec, specHash } from '@oodle/spec';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DOGWALK_A, DOGWALK_B, variant } from '../../sim/test/fixtures/variants.ts';
-import { addIgnore, contentHash, describeScenario, type Gap, gapPath, raiseGaps, readGaps, writeGap } from '../src/index.ts';
+import { addIgnore, type Choice, contentHash, describeScenario, type Gap, gapPath, holdDecision, raiseGaps, readGaps, writeGap } from '../src/index.ts';
 
 const EXAMPLE = join(import.meta.dirname, '../../../examples/dogwalk');
 const compiled = readCompiled(EXAMPLE);
@@ -22,6 +22,8 @@ beforeAll(async () => {
   signatures = cluster(diffRuns({ scenarios, entities: Object.keys(spec.domain), entityOf: (x) => vocab.actions.find((v) => v.id === x)?.entity }, ra, rb));
 });
 
+const verdict = (id: string, serious: boolean): Judgement => ({ id, serious, touches: serious ? ['privacy'] : [], undo: 'x', why: 'because', worse_with: [] });
+
 function project() {
   const root = mkdtempSync(join(tmpdir(), 'oodle-gaps-'));
   cpSync(join(EXAMPLE, 'oodle'), join(root, 'oodle'), { recursive: true });
@@ -34,6 +36,7 @@ const opts = (root: string, extra = {}) => ({
   specHash: specHash(spec),
   foundIn: ['build:a', 'build:b'],
   config: loadConfig(root),
+  weigh: async (choices: Choice[]) => choices.map((c) => verdict(c.id, false)),
   ...extra,
 });
 
@@ -110,6 +113,45 @@ describe('raising gaps', () => {
         .map((g) => g.kind)
         .sort(),
     ).toEqual(['permission', 'sort_order']);
+  });
+
+  it('sends a serious choice to a person, not to the local agent, and a later run does not take that back', async () => {
+    const root = project();
+    const sort = signatures.find((s) => s.pattern === 'sort_order')!;
+    const seen: Choice[] = [];
+    const weigh = async (choices: Choice[]) => {
+      seen.push(...choices);
+      return choices.map((c) => verdict(c.id, c.id === sort.id));
+    };
+    const { open } = await raiseGaps(root, signatures, opts(root, { weigh }));
+    // Only what an agent would settle is weighed, with both answers in view.
+    expect(seen).toHaveLength(2);
+    expect(seen.find((c) => c.id === sort.id)?.text).toMatch(/Either ".+" or ".+"$/);
+    expect(open.find((g) => g.id === sort.id)).toMatchObject({
+      route: 'human',
+      serious: true,
+      tier_reason: expect.stringMatching(/a person decides: because$/),
+    });
+    expect(open.find((g) => g.kind === 'wording')?.route).toBe('agent');
+    const again = await raiseGaps(root, signatures, opts(root));
+    expect(again.open.find((g) => g.id === sort.id)).toMatchObject({ route: 'human', serious: true });
+  });
+
+  it('sends what could not be weighed to a person, and asks again next time', async () => {
+    const root = project();
+    const { open } = await raiseGaps(root, signatures, opts(root, { weigh: async () => [] }));
+    expect(open.every((g) => g.route === 'human')).toBe(true);
+    const again = await raiseGaps(root, signatures, opts(root));
+    expect(again.open.filter((g) => g.route === 'agent')).toHaveLength(2);
+  });
+
+  it('keeps a held question that this run knows nothing about', async () => {
+    const root = project();
+    const d = { id: 'd_1', text: 'Owners can read it', about: [], source: 'generator' as const, status: 'held' as const };
+    const held = holdDecision(root, d, verdict('d_1', true), { specHash: 'h', foundIn: ['build:x'] });
+    const { superseded } = await raiseGaps(root, [], opts(root));
+    expect(superseded).toEqual([]);
+    expect(readGaps(root).map((g) => g.id)).toEqual([held.id]);
   });
 
   it('never raises an ignored difference', async () => {

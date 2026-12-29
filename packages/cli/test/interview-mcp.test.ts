@@ -7,6 +7,7 @@ import { scriptedModel } from '@oodle/compile';
 import { readGaps } from '@oodle/gaps';
 import { loadSpec } from '@oodle/spec';
 import { describe, expect, it } from 'vitest';
+import { verdicts } from '../../gaps/test/fixtures/decisions.ts';
 import { DOGWALK_A, DOGWALK_B, variant } from '../../sim/test/fixtures/variants.ts';
 import { runInterview } from '../src/commands/interview.ts';
 import { mcpServer } from '../src/commands/mcp.ts';
@@ -66,7 +67,7 @@ describe('oodle interview', () => {
 describe('oodle mcp', () => {
   it('lets an agent read the spec and answer agent-routed gaps, and nothing routed to people', async () => {
     const root = project();
-    process.env.OODLE_SCRIPTED_MODEL = scriptedAnswers(mkdtempSync(join(tmpdir(), 'oodle-ans-')), {});
+    process.env.OODLE_SCRIPTED_MODEL = scriptedAnswers(mkdtempSync(join(tmpdir(), 'oodle-ans-')), { weigh: verdicts(5) });
     try {
       await oodle(root, 'gaps', '--a', DOGWALK_A, '--b', variant(DOGWALK_B));
     } finally {

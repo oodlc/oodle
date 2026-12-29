@@ -10,10 +10,11 @@ import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readGaps } from '@oodle/gaps';
+import { holdDecision, readGaps } from '@oodle/gaps';
 import { loadSpec, readIntents } from '@oodle/spec';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { bootstrapSql } from '../../../apps/inbox/src/shared/seed.ts';
+import { verdicts } from '../../gaps/test/fixtures/decisions.ts';
 import { DOGWALK_A, DOGWALK_B, variant } from '../../sim/test/fixtures/variants.ts';
 import { git, oodle, project } from './helpers.ts';
 
@@ -97,9 +98,10 @@ describe.skipIf(!ready)('the inbox, end to end', () => {
     git(root, 'add', '.');
     git(root, 'commit', '-q', '-m', 'remote');
     process.env.OODLE_TOKEN = token;
-    // No model: questions come from the templates, so the test doesn't depend on a model's wording.
+    // Questions come from the templates, so the test doesn't depend on a model's wording. Only the
+    // check for serious choices has answers: nothing here is.
     process.env.OODLE_SCRIPTED_MODEL = join(root, '.oodle-no-answers.json');
-    writeFileSync(process.env.OODLE_SCRIPTED_MODEL, '{}');
+    writeFileSync(process.env.OODLE_SCRIPTED_MODEL, JSON.stringify({ weigh: verdicts(5) }));
     try {
       // Gaps from the two hand-written builds; the permission one is for people.
       await oodle(root, 'gaps', '--a', DOGWALK_A, '--b', variant(DOGWALK_B));
@@ -139,6 +141,25 @@ describe.skipIf(!ready)('the inbox, end to end', () => {
       expect((await oodle(root, 'sync')).out.pushed.applied).toBe(1);
       const detail = (await (await ui(`/gaps/${permission?.id}`)).json()) as { gap: { status: string; answer: { applied_sha: string } } };
       expect(detail.gap.answer.applied_sha).toBe(sha);
+
+      // A held decision goes up too, can't be shrugged off, and is settled by a person's answer.
+      const held = holdDecision(
+        root,
+        { id: 'd_0000aaaa', text: 'Walkers see every address', about: ['entity:walk'], source: 'generator', status: 'held' },
+        { id: 'd_0000aaaa', serious: true, touches: ['privacy'], undo: 'impossible once seen', why: 'It shows where people live.', worse_with: [] },
+        { specHash: 'h', foundIn: ['build:x'] },
+      );
+      git(root, 'add', '.');
+      git(root, 'commit', '-q', '-m', 'held');
+      expect((await oodle(root, 'sync')).code).toBe(0);
+      const asked = (await (await ui(`/gaps/${held.id}`)).json()) as { gap: { kind: string; version: number } };
+      expect(asked.gap.kind).toBe('held_decision');
+      const answer = (body: object) => ui(`/gaps/${held.id}/answer`, { method: 'POST', body: JSON.stringify({ ...body, version: asked.gap.version }) });
+      expect((await answer({ dismiss: true })).status).toBe(400);
+      expect((await answer({ text: 'Walkers see an address after accepting', target: 'decision' })).status).toBe(201);
+      expect((await oodle(root, 'sync')).out.applied).toHaveLength(1);
+      expect(loadSpec(root).spec.decisions.at(-1)).toMatchObject({ text: 'Walkers see an address after accepting', status: 'rule', from_gap: held.id });
+      await oodle(root, 'sync');
 
       // An intent goes up for review; a person approves it in the inbox; sync records the approval on it.
       mkdirSync(join(root, 'oodle/intents'), { recursive: true });

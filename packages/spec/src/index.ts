@@ -12,9 +12,12 @@ export {
   type Decision,
   type Entity,
   type Journey,
+  type Judgement,
   type Persona,
   SECTIONS,
   type Section,
   type Spec,
+  TOUCHES,
+  type Touch,
 } from './schema.ts';
 export { appendToList, editInList, writeConstraints, writeDecisions } from './write.ts';

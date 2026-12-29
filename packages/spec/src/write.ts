@@ -16,7 +16,20 @@ import { decisionId, stableStringify } from './hash.ts';
 import { type LoadedSpec, SINGLE_FILE, specDir } from './load.ts';
 import type { Constraint, Decision } from './schema.ts';
 
-const DECISION_KEYS = ['id', 'text', 'about', 'source', 'status', 'created_by_build', 'answered_by', 'from_gap'] as const;
+const DECISION_KEYS = [
+  'id',
+  'text',
+  'about',
+  'source',
+  'status',
+  'created_by_build',
+  'answered_by',
+  'from_gap',
+  'touches',
+  'undo',
+  'worse_with',
+  'unjudged',
+] as const;
 const RENDER = { lineWidth: 0, flowCollectionPadding: false } as const;
 
 /** Writes the decisions, in this order. `comments` (by id) go above entries that are new. Returns the file written. */
@@ -25,7 +38,8 @@ export function writeDecisions(loaded: LoadedSpec, decisions: Decision[], commen
     comments,
     keyOf: (node) => (isScalar(node) ? decisionId(String(node.value)) : isMap(node) ? String(node.get('id')) : undefined),
     keyOfItem: (d) => d.id,
-    form: (d) => Object.fromEntries(DECISION_KEYS.filter((k) => d[k] !== undefined && !(k === 'about' && d.about.length === 0)).map((k) => [k, d[k]])),
+    form: (d) =>
+      Object.fromEntries(DECISION_KEYS.filter((k) => d[k] !== undefined && !(Array.isArray(d[k]) && (d[k] as unknown[]).length === 0)).map((k) => [k, d[k]])),
   });
   loaded.spec.decisions = decisions;
   return path;
@@ -63,10 +77,10 @@ function writeList<T>(loaded: LoadedSpec, section: Section, items: T[], shape: L
   const seq = doc ? seqOf(doc, section, source.keyed) : undefined;
 
   let out: string;
-  if (seq && !seq.flow && seq.items.length && seq.range) {
+  if (seq && !seq.flow && seq.items.length && items.length && seq.range) {
     out = splice(text, seq, items, shape);
   } else if (doc && seq) {
-    // An empty or flow-style list: rewrite the list, rendered.
+    // An empty or flow-style list, or one that is empty now: rewrite the list, rendered.
     seq.flow = false;
     seq.items = items.map((item) => fromForm(shape.form(item)));
     out = doc.toString(RENDER);
@@ -126,10 +140,10 @@ function render(forms: (string | Record<string, unknown>)[], replacing?: Node): 
   return doc.toString(RENDER);
 }
 
-/** Lists of refs read best on one line: `about: [entity:walk, screen:walks]`. */
+/** Lists of refs read best on one line: `about: [entity:walk, screen:walks]`. `worse_with` holds sentences, which don't. */
 function fromForm(form: string | Record<string, unknown>) {
   const node = new Document(form).contents as Node;
-  if (isMap(node)) for (const pair of node.items) if (isSeq(pair.value)) pair.value.flow = true;
+  if (isMap(node)) for (const pair of node.items) if (isSeq(pair.value) && String(pair.key) !== 'worse_with') pair.value.flow = true;
   return node;
 }
 

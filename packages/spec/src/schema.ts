@@ -61,15 +61,43 @@ export type Constraint = z.infer<typeof ConstraintLong>;
 
 const Ref = z.string().regex(/^[a-z_]+:\S/, 'a ref is kind:name, like entity:walk or journey:first-booking');
 
+/** What a serious decision can touch. */
+export const TOUCHES = ['privacy', 'access', 'money', 'data'] as const;
+export type Touch = (typeof TOUCHES)[number];
+
+/** Whether one choice is serious enough that a person should make it (0032). */
+export interface Judgement {
+  id: string;
+  serious: boolean;
+  /** The model couldn't say, so it counts as serious until it can. */
+  unjudged?: boolean;
+  touches: Touch[];
+  /** What undoing it after release would take. */
+  undo: string;
+  /** Why, in one or two sentences. */
+  why: string;
+  /** What another reasonable owner might have chosen, in the spec's words. */
+  instead?: string;
+  /** Other choices in the list that make this one worse. */
+  worse_with: string[];
+}
+
 export const DecisionLong = z.strictObject({
   id: z.string().regex(/^d_[a-z0-9_]+$/),
   text: z.string().min(1),
   about: z.array(Ref).default([]),
   source: z.enum(['generator', 'person']),
-  status: z.enum(['pinned', 'rule', 'dont_care']),
+  /** `held`: a serious choice a build made that nobody has agreed to. It waits for a person (0032). */
+  status: z.enum(['pinned', 'rule', 'dont_care', 'held']),
   created_by_build: z.string().optional(),
   answered_by: z.string().optional(),
   from_gap: z.string().optional(),
+  /** Only on a held decision: what it touches, what undoing it would take, and what makes it worse. */
+  touches: z.array(z.enum(TOUCHES)).optional(),
+  undo: z.string().optional(),
+  worse_with: z.array(z.string()).optional(),
+  /** Held because the check couldn't say, not because it said so. The next run asks again. */
+  unjudged: z.boolean().optional(),
 });
 export type Decision = z.infer<typeof DecisionLong>;
 

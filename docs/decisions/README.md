@@ -14,6 +14,7 @@ Design decisions that shape Oodle, written down so contributors can see why thin
 | [0026](0026-intents.md) | Intents: structured changes, approvals bound to content, merged-only checks | Proposed |
 | [0030](0030-the-inbox-runs-as-one-worker.md) | The inbox runs as one Worker: plain Vite assets, a small router, seeding by SQL | Proposed |
 | [0031](0031-what-the-inbox-accepts-and-who-wins.md) | What the inbox accepts from tokens, and who wins when people disagree | Proposed |
+| [0032](0032-serious-decisions-wait-for-a-person.md) | Serious decisions wait for a person: weighed by another model call, held in the spec, blocking export | Proposed |
 
 Records 0001 to 0018 describe v0 and are at tag [`v0.19.0`](https://github.com/oodlc/oodle/tree/v0.19.0/docs/decisions). Numbering continues from 0019.
 

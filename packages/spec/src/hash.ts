@@ -32,9 +32,12 @@ export function declaredOf(spec: Spec) {
   };
 }
 
-/** The decided tier as data: what each decision says, not who wrote it or when. */
+/**
+ * The decided tier as data: what each decision says, not who wrote it or when. A held decision is
+ * a question, not something the spec says, so holding one doesn't make a build out of date.
+ */
 export function decidedOf(spec: Spec) {
-  return spec.decisions.map((d) => ({ text: d.text, about: d.about, status: d.status }));
+  return spec.decisions.filter((d) => d.status !== 'held').map((d) => ({ text: d.text, about: d.about, status: d.status }));
 }
 
 /**

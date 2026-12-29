@@ -1,7 +1,19 @@
 import { useState } from 'react';
 import type { AnswerBody, AnswerResponse, EvidenceSide, GapDetailResponse, GapRecord, RuleTarget } from '../../shared/protocol.ts';
 import { ApiFailure, api, useLoad } from '../api.ts';
-import { answerInWords, decisionEffect, kindLabel, paths, sampleLines, scenarioInWords, statusLabel, targetLabel, who } from '../lib/format.ts';
+import {
+  answerInWords,
+  canShrugOff,
+  decisionEffect,
+  kindLabel,
+  paths,
+  sampleLines,
+  scenarioInWords,
+  sideLabels,
+  statusLabel,
+  targetLabel,
+  who,
+} from '../lib/format.ts';
 import { Link } from '../router.tsx';
 import { Problem, useSession } from '../session.tsx';
 
@@ -41,6 +53,8 @@ export function GapScreen({ project, id }: { project: string; id: string }) {
     }
   }
 
+  const [labelA, labelB] = sideLabels(gap.kind);
+  const { touches, undo, worse_with: worseWith } = gap.body.evidence;
   const openConflicts = conflicts.filter((c) => !c.resolved_at);
   const canResolve = role === 'owner' || gap.answer?.answered_by === me;
 
@@ -65,9 +79,38 @@ export function GapScreen({ project, id }: { project: string; id: string }) {
 
       <p className="scenario">{scenarioInWords(gap.body.evidence)}</p>
       <div className="sides">
-        <Side label="One build" side={gap.body.evidence.a} ordered={gap.kind === 'sort_order'} />
-        <Side label="The other build" side={gap.body.evidence.b} ordered={gap.kind === 'sort_order'} />
+        <Side label={labelA} side={gap.body.evidence.a} ordered={gap.kind === 'sort_order'} />
+        <Side label={labelB} side={gap.body.evidence.b} ordered={gap.kind === 'sort_order'} />
       </div>
+
+      {(undo || touches?.length || worseWith?.length) && (
+        <dl className="stakes">
+          {touches && touches.length > 0 && (
+            <div>
+              <dt>Affects</dt>
+              <dd>{touches.join(', ')}</dd>
+            </div>
+          )}
+          {undo && (
+            <div>
+              <dt>To undo it later</dt>
+              <dd>{undo}</dd>
+            </div>
+          )}
+          {worseWith && worseWith.length > 0 && (
+            <div>
+              <dt>Worse because the build also chose</dt>
+              <dd>
+                <ul>
+                  {worseWith.map((w) => (
+                    <li key={w}>{w}</li>
+                  ))}
+                </ul>
+              </dd>
+            </div>
+          )}
+        </dl>
+      )}
 
       {gap.answer && (
         <p className="answered">
@@ -169,12 +212,16 @@ function AnswerForm({ gap, onAnswer }: { gap: GapRecord; onAnswer: (a: AnswerBod
         })}
       </div>
       <div className="secondary">
-        <button type="button" disabled={busy} onClick={run({ dont_care: true })}>
-          Either is fine
-        </button>
-        <button type="button" disabled={busy} onClick={run({ dismiss: true })}>
-          Not a real difference
-        </button>
+        {canShrugOff(gap.kind) && (
+          <>
+            <button type="button" disabled={busy} onClick={run({ dont_care: true })}>
+              Either is fine
+            </button>
+            <button type="button" disabled={busy} onClick={run({ dismiss: true })}>
+              Not a real difference
+            </button>
+          </>
+        )}
         <button type="button" className="link" onClick={() => setWriting(!writing)}>
           {writing ? 'Never mind' : 'Write a rule instead'}
         </button>

@@ -2,7 +2,7 @@ import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readCompiled, scriptedModel } from '@oodle/compile';
-import { loadSpec } from '@oodle/spec';
+import { type Decision, decisionId, loadSpec, writeDecisions } from '@oodle/spec';
 import { verify } from '@oodle/verify';
 import { describe, expect, it } from 'vitest';
 import { DOGWALK_A } from '../../sim/test/fixtures/variants.ts';
@@ -129,6 +129,19 @@ describe('resuming', () => {
     });
     expect(again.manifest).toMatchObject({ status: 'built', problems: [], agent: { ok: true, turns: 1 } });
   });
+
+  it('does not blame the agent for a decision held while its build was stopped', async () => {
+    const root = project();
+    const first = await run(root, fakeAgent());
+    rmSync(join(first.dir, 'manifest.json'));
+    const loaded = loadSpec(root);
+    writeDecisions(loaded, [...loaded.spec.decisions, { id: 'd_held', text: 'Everyone sees everything', about: [], source: 'generator', status: 'held' }]);
+    // Holding doesn't change what the spec says, so it is still the same build.
+    const again = await run(root, async () => {
+      throw new Error('the agent should not run again');
+    });
+    expect(again.manifest).toMatchObject({ buildId: first.buildId, status: 'built', problems: [] });
+  });
 });
 
 describe('proposed decisions', () => {
@@ -144,6 +157,29 @@ describe('proposed decisions', () => {
       ['Walks are listed by starts_at, soonest first', 'Walks are listed by created time, newest first'],
     ]);
     expect(sorted.fresh).toEqual([]);
+  });
+
+  it('takes the choice a person changed for a move when it comes back, not for a duplicate, though the decision kept its id', async () => {
+    const text = 'Owners can read what a removed member wrote';
+    const answered = {
+      id: decisionId(text),
+      text: 'What a removed member wrote stays private',
+      about: [],
+      source: 'person' as const,
+      status: 'pinned' as const,
+    };
+    const sorted = await sortProposals([{ text, about: [] }], [answered], { buildId: 'b' });
+    expect(sorted.duplicates).toEqual([]);
+    expect(sorted.moved.map((m) => m.pinned.text)).toEqual(['What a removed member wrote stays private']);
+  });
+
+  it('knows a held decision in other words, and one answered the other way, without blocking the build', async () => {
+    const held = { ...pinned[0], status: 'held' } as Decision;
+    const judge = (verdict: string) => scriptedModel({ 'judge decision': { verdict, reason: 'r' } });
+    const proposal = [{ text: 'Walks are listed by created time, newest first', about: ['entity:walk'] }];
+    expect((await sortProposals(proposal, [held], { buildId: 'b', model: judge('same') })).duplicates).toMatchObject([{ of: held.id }]);
+    const against = await sortProposals(proposal, [held], { buildId: 'b', model: judge('contradicts') });
+    expect(against).toMatchObject({ moved: [], fresh: [], opposed: [{ of: held.id }] });
   });
 
   it('keeps a near match as new when the judge says it is about something else', async () => {
@@ -195,6 +231,15 @@ describe('AGENTS.md', () => {
     expect(md).toContain('- Walks are listed by starts_at, soonest first');
     expect(md).toContain('- Runs on Cloudflare Workers with D1');
     expect(md).toContain('## Ruled out by merged intents\n\n- new dependencies');
+  });
+
+  it('lists what is held as a question, not as a decision to keep', () => {
+    const spec = loadSpec(EXAMPLE).spec;
+    const held = { id: 'd_held', text: 'Everyone sees everything', about: [], source: 'generator', status: 'held' } as Decision;
+    const md = agentsMd({ ...spec, decisions: [...spec.decisions, held] }, vocab);
+    expect(md.indexOf('## Not settled yet')).toBeLessThan(md.indexOf('- Everyone sees everything'));
+    expect(md.slice(md.indexOf('## Decisions you must keep'), md.indexOf('## Not settled yet'))).not.toContain('Everyone sees everything');
+    expect(agentsMd(spec, vocab)).not.toContain('## Not settled yet');
   });
 });
 

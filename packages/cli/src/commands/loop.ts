@@ -2,25 +2,36 @@
  * The local loop: build, gaps, answer, status, export.
  */
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { readCompiled, type Vocabulary } from '@oodle/compile';
 import { cluster, diffRuns } from '@oodle/diff';
-import { type Answer, agentAnswer, type Gap, raiseGaps, readGaps, writeGap } from '@oodle/gaps';
-import { type BuildResult, build, claudeAgent, type Manifest, saveManifest, sortProposals } from '@oodle/generator';
+import { type Answer, agentAnswer, type Gap, isHeld, raiseGaps, readGaps, weigh, writeGap } from '@oodle/gaps';
+import { type BuildResult, build, saveManifest } from '@oodle/generator';
 import type { Scenario, ScenarioResult } from '@oodle/sim';
-import { type Decision, loadSpec, sha256, specHash, writeDecisions } from '@oodle/spec';
+import { type Decision, loadSpec, sha256, specHash } from '@oodle/spec';
 import { AnswerRefused, applyAnswer, commit, noteSuperseded, recordApplied, uncommittedSpec, userEmail } from '@oodle/sync';
 import { stepProblems, summarize, type VerifyReport, verify } from '@oodle/verify';
 import { buildsDir, resolveBuild } from '../builds.ts';
 import { CliError, type Ctx, done, EXIT, NeedsPerson } from '../context.ts';
 import { compiled as ensureCompiled, saveReport } from './basics.ts';
+import { assertReleasable, heldQuestions, printHeld, type Side, settle, sideOf, sideOfDir, whereToAnswer } from './held.ts';
 import { intentChecks, ruledOutWords } from './intents.ts';
 
 // ── build ───────────────────────────────────────────────────────────────────
 
 export async function buildCommand(ctx: Ctx, opts: { seed?: string; from?: string; force?: boolean }): Promise<number> {
   const result = await buildAndVerify(ctx, { seed: opts.seed ? Number(opts.seed) : 1, from: opts.from, force: opts.force });
+  // Held decisions block release, not the build: it was made and checked, and now it waits.
+  const held = result.ok ? heldQuestions(ctx) : [];
+  if (result.unpinned.length) {
+    ctx.print(`This build made ${result.unpinned.length} decision${result.unpinned.length === 1 ? '' : 's'} that oodle/decisions.yaml doesn't have:`);
+    for (const t of result.unpinned) ctx.print(`  - ${t}`);
+  }
+  if (held.length) {
+    printHeld(ctx, held);
+    ctx.print(`This needs a person before it can be exported. Answer ${whereToAnswer(ctx)}.`);
+  }
   return done(
     ctx,
     {
@@ -30,8 +41,10 @@ export async function buildCommand(ctx: Ctx, opts: { seed?: string; from?: strin
       verified: result.report?.passed ?? null,
       problems: result.build.manifest.problems,
       decisions_added: result.added,
+      decisions_unpinned: result.unpinned,
+      ...(held.length ? { needs_person: held.map(brief), inbox: ctx.config.remote?.url ?? null } : {}),
     },
-    result.ok ? EXIT.ok : EXIT.failed,
+    !result.ok ? EXIT.failed : held.length ? EXIT.needsPerson : EXIT.ok,
   );
 }
 
@@ -39,11 +52,15 @@ export interface BuiltAndVerified {
   build: BuildResult;
   report?: VerifyReport;
   added: string[];
+  /** Decisions a reused build made that the spec doesn't have. */
+  unpinned: string[];
   ok: boolean;
 }
 
-/** One build, verified; new decisions join the spec only if it passes. A moved decision becomes a gap and blocks. */
 /**
+ * One build, verified; new decisions join the spec only if it passes, and only if they aren't
+ * serious: those are held for a person. A moved decision becomes a gap and blocks.
+ *
  * `adopt: false` keeps a passing build's new decisions out of the spec: the gaps check builds twice
  * from the same spec, so neither build may change it before the other has run.
  */
@@ -59,39 +76,40 @@ export async function buildAndVerify(
     from: opts.from,
     force: opts.force,
     vocab,
-    runner: claudeAgent({ model: ctx.config.model }),
+    ...ctx.builder(),
     model: ctx.model(),
     ruledOut: await ruledOutWords(ctx),
   });
   const m = result.manifest;
   if (opts.recordLatest !== false) writeFileSync(join(buildsDir(ctx), 'latest'), `${result.buildId}\n`);
-  if (result.reused) ctx.print(`Reusing build ${result.buildId}, which passed for this spec.`);
+  // An intent review leaves builds nobody verified, and a merge can make one of them this spec's.
+  const passed = result.reused && m.verified === true;
+  if (passed) ctx.print(`Reusing build ${result.buildId}, which passed for this spec.`);
+  else if (result.reused) ctx.print(`Reusing build ${result.buildId}, which was not verified yet.`);
   else ctx.print(`Build ${result.buildId}: ${m.status} in ${m.seconds}s (agent: ${m.agent.turns} turns, $${m.agent.costUsd.toFixed(2)})`);
   for (const p of m.problems) ctx.print(`  ✗ ${p}`);
   if (m.blocked) ctx.print(`  The agent stopped: ${m.blocked}`);
 
+  /** The gaps check settles both builds together, once both are done. */
+  const settled = async (adopt: 'all' | 'none') => {
+    if (opts.adopt === false) return { added: [], unpinned: [] };
+    const out = await settle(ctx, [sideOf(result)], { vocab, adopt });
+    if (out.added.length) ctx.print(`Added ${out.added.length} decision${out.added.length === 1 ? '' : 's'} the build made to oodle/decisions.yaml.`);
+    return { added: out.added, unpinned: out.unpinned };
+  };
   const moved = m.proposedDecisions.moved;
   if (moved.length) await raiseMoved(ctx, result.buildId, moved);
-  if (m.status !== 'built') return { build: result, added: [], ok: false };
-  if (result.reused) return { build: result, added: [], ok: true };
+  if (m.status !== 'built') return { build: result, added: [], unpinned: [], ok: false };
+  if (passed) return { build: result, ok: true, ...(await settled('none')) };
 
   const report = await verify(result.app, c, { intents: await intentChecks(ctx, result.app) });
   saveReport(ctx, { dir: result.app, id: result.buildId }, report);
   ctx.print(summarize(report));
   m.verified = report.passed;
   saveManifest(result);
-  if (!report.passed) return { build: result, report, added: [], ok: false };
+  if (!report.passed) return { build: result, report, added: [], unpinned: [], ok: false };
 
-  const fresh = m.proposedDecisions.fresh;
-  if (fresh.length && opts.adopt !== false) {
-    const loaded = loadSpec(ctx.root);
-    const known = new Set(loaded.spec.decisions.map((d) => d.id));
-    const add = fresh.filter((d) => !known.has(d.id));
-    writeDecisions(loaded, [...loaded.spec.decisions, ...add]);
-    ctx.print(`Added ${add.length} decision${add.length === 1 ? '' : 's'} the build made to oodle/decisions.yaml.`);
-    return { build: result, report, added: add.map((d) => d.text), ok: true };
-  }
-  return { build: result, report, added: [], ok: true };
+  return { build: result, report, ok: true, ...(await settled('all')) };
 }
 
 /** A proposal that would change a pinned decision is a question for a person, never a silent change. */
@@ -141,18 +159,19 @@ export async function gapsCommand(ctx: Ctx, opts: { journeysOnly?: boolean; scop
   const scenarios = [...c.journeys.map((j) => j.scenario), ...(opts.journeysOnly ? [] : (c.explore?.scenarios ?? []))] as Scenario[];
 
   let sides: { label: string; results: ScenarioResult[] }[];
-  const manifests: Manifest[] = [];
+  const decided: Side[] = [];
   if (opts.a && opts.b) {
     sides = [];
     for (const dir of [opts.a, opts.b]) {
       const report = await verify(resolve(dir), c, { typecheck: false, explore: !opts.journeysOnly });
       sides.push({ label: `dir:${dir}`, results: report.results });
+      decided.push(await sideOfDir(ctx, resolve(dir), spec));
     }
   } else {
     sides = [];
     for (const seed of [1, 2]) {
       const r = await buildAndVerify(ctx, { seed, recordLatest: seed === 1, adopt: false });
-      manifests.push(r.build.manifest);
+      decided.push(sideOf(r.build));
       if (r.build.manifest.status !== 'built')
         throw new CliError(`Build ${r.build.buildId} didn't build (${r.build.manifest.status}); fix that before looking for gaps.`);
       // A build that breaks the spec would show up as differences; gaps are about what the spec leaves open.
@@ -194,11 +213,15 @@ export async function gapsCommand(ctx: Ctx, opts: { journeysOnly?: boolean; scop
     foundIn: [A.label, B.label],
     config: ctx.config,
     model: ctx.model(),
+    weigh: (choices) => weigh(choices, { spec, vocab, model: ctx.model(), label: 'weigh gaps' }),
     contradictions,
     intentId,
   });
   noteSuperseded(ctx.root, raised.superseded);
-  const adopted = await adoptAgreed(ctx, manifests);
+  // Decisions both builds made on their own are what the spec implies, not gaps: they join the spec, in
+  // build A's words. The rest stay out; where they matter, they showed up as gaps. Agreement isn't
+  // approval, though, and a scenario can miss a choice: a serious one is held, whoever made it.
+  const { added: adopted } = await settle(ctx, decided, { vocab, intentId, adopt: opts.a && opts.b ? 'none' : 'agreed' });
   if (adopted.length) ctx.print(`Both builds made ${adopted.length} of the same decision${adopted.length === 1 ? '' : 's'}; added to oodle/decisions.yaml.`);
   const open = readGaps(ctx.root).filter((g) => g.status === 'open' && (intentId ? g.intent_id === intentId : true));
   const state = statePath(ctx);
@@ -213,27 +236,6 @@ export async function gapsCommand(ctx: Ctx, opts: { journeysOnly?: boolean; scop
   for (const g of open) ctx.print(`  ${g.id} [${g.kind}, ${g.tier}, ${g.route}] ${g.question}`);
   ctx.print(open.some((g) => g.route === 'agent') ? 'Settle the agent-routed ones with `oodle answer --auto`.' : '');
   return done(ctx, { agree: false, open: open.map(brief), settled: raised.settled.map((g) => g.id), superseded: raised.superseded }, EXIT.failed);
-}
-
-/**
- * Decisions both builds proposed on their own are what the spec implies, not gaps: they join the
- * spec, in build A's words. The rest stay out; where they matter, they showed up as gaps.
- */
-async function adoptAgreed(ctx: Ctx, manifests: Manifest[]): Promise<string[]> {
-  const [a, b] = manifests;
-  if (!a || !b) return [];
-  const sorted = await sortProposals(
-    b.proposedDecisions.fresh.map((d) => ({ text: d.text, about: d.about })),
-    a.proposedDecisions.fresh,
-    { buildId: b.buildId, model: ctx.model() },
-  );
-  const loaded = loadSpec(ctx.root);
-  const known = new Set(loaded.spec.decisions.map((d) => d.id));
-  const agreed = [...new Set(sorted.duplicates.map((d) => d.of))]
-    .map((id) => a.proposedDecisions.fresh.find((d) => d.id === id))
-    .filter((d): d is Decision => !!d && !known.has(d.id));
-  if (agreed.length) writeDecisions(loaded, [...loaded.spec.decisions, ...agreed]);
-  return agreed.map((d) => d.text);
 }
 
 const statePath = (ctx: Ctx) => ctx.work('gaps-state.json');
@@ -330,10 +332,12 @@ async function ask(gap: Gap): Promise<Answer> {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   try {
     process.stdout.write(
-      `\n${gap.question}\n  scenario: ${gap.evidence.scenario_text ?? gap.evidence.scenario}\n  A: ${gap.evidence.a.summary}\n  B: ${gap.evidence.b.summary}\n\n`,
+      isHeld(gap)
+        ? `\n${gap.question}\n  why it matters: ${gap.evidence.scenario_text}\n  instead: ${gap.evidence.b.summary}\n\n`
+        : `\n${gap.question}\n  scenario: ${gap.evidence.scenario_text ?? gap.evidence.scenario}\n  A: ${gap.evidence.a.summary}\n  B: ${gap.evidence.b.summary}\n\n`,
     );
     for (const o of gap.options) process.stdout.write(`  ${o.id}) ${o.label}\n`);
-    process.stdout.write('  t) write a rule instead\n  x) not a real difference\n');
+    process.stdout.write(`  t) write a rule instead\n${isHeld(gap) ? '' : '  x) not a real difference\n'}`);
     const choice = (await rl.question('> ')).trim();
     if (choice === 'x') return { dismiss: true };
     if (choice === 't') {
@@ -352,6 +356,7 @@ async function ask(gap: Gap): Promise<Answer> {
 // ── status ──────────────────────────────────────────────────────────────────
 
 export function statusCommand(ctx: Ctx): number {
+  const held = heldQuestions(ctx);
   const gaps = readGaps(ctx.root);
   const open = gaps.filter((g) => g.status === 'open');
   const c = readCompiled(ctx.root);
@@ -375,6 +380,7 @@ export function statusCommand(ctx: Ctx): number {
     const list = by(route, tier);
     if (list.length) ctx.print(`  ${route}, ${tier}: ${list.length}\n${list.map((g) => `    ${g.id} ${g.question}`).join('\n')}`);
   }
+  if (held.length) ctx.print(`held: ${held.length}; no build can be exported until a person answers`);
   if (unchecked.length) ctx.print(`unchecked: ${unchecked.length}\n${unchecked.map((u) => `  ${u.text} (${u.reason})`).join('\n')}`);
   const latest = join(ctx.root, '.oodle', 'builds', 'latest');
   if (existsSync(latest)) ctx.print(`latest build: ${readFileSync(latest, 'utf8').trim()}`);
@@ -384,6 +390,7 @@ export function statusCommand(ctx: Ctx): number {
     agree: last?.last_agreeing_spec === current,
     open: open.map(brief),
     by_route: { human: open.filter((g) => g.route === 'human').length, agent: open.filter((g) => g.route === 'agent').length },
+    held: held.map((g) => g.id),
     unchecked,
     applied: gaps.filter((g) => g.status === 'applied').length,
   });
@@ -393,10 +400,12 @@ export function statusCommand(ctx: Ctx): number {
 
 export function exportCommand(ctx: Ctx, buildId: string, dest: string): number {
   const b = resolveBuild(ctx, buildId);
+  assertReleasable(ctx, b);
   const to = resolve(dest);
   if (existsSync(to)) throw new CliError(`${dest} already exists.`, EXIT.usage);
   mkdirSync(to, { recursive: true });
-  cpSync(b.dir, to, { recursive: true, filter: (src) => !/[/\\](node_modules|\.oodle|\.wrangler)([/\\]|$)/.test(src) });
+  // Inside the app only: the build itself lives under .oodle/.
+  cpSync(b.dir, to, { recursive: true, filter: (src) => !/(^|[/\\])(node_modules|\.oodle|\.wrangler)([/\\]|$)/.test(relative(b.dir, src)) });
   ctx.print(`Exported ${b.id ?? b.dir} to ${dest}.`);
   return done(ctx, { exported: to });
 }

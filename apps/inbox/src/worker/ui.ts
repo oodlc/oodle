@@ -124,6 +124,7 @@ export const ui = new Hono<AppEnv>()
     const answer = checkAnswer(
       body,
       gap.body.options.map((o) => o.id),
+      gap.kind,
     );
     const by = person(email);
     if (gap.status === 'superseded') throw new ApiError(410, 'superseded', 'A later gaps run no longer raises this gap.', { gap });

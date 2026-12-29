@@ -31,6 +31,35 @@ describe('writeDecisions', () => {
     expect(read(root, 'decisions.yaml')).toBe(once);
   });
 
+  it('writes a held decision with what is at stake, and reads it back', () => {
+    for (const from of [DOGWALK, README_EXAMPLE]) {
+      const root = copyProject(from);
+      const loaded = loadSpec(root);
+      const held: Decision = {
+        id: 'd_1',
+        text: "A removed member's private documents pass to the team owner, who can read them",
+        about: ['entity:walk'],
+        source: 'generator',
+        status: 'held',
+        from_gap: 'g_1',
+        touches: ['privacy'],
+        undo: 'impossible once read',
+        worse_with: ['The original author is not recorded', 'Nobody is notified of a removal'],
+      };
+      writeDecisions(loaded, [...loaded.spec.decisions, held]);
+      expect(loadSpec(root).spec.decisions.at(-1)).toEqual(held);
+      expect(read(root, from === DOGWALK ? 'decisions.yaml' : 'spec.yaml')).toMatch(/touches: \[privacy\]\n.*undo: .*\n +worse_with:\n +- The original author/);
+    }
+  });
+
+  it('can take the last decision out', () => {
+    for (const from of [DOGWALK, README_EXAMPLE]) {
+      const root = copyProject(from);
+      writeDecisions(loadSpec(root), []);
+      expect(loadSpec(root).spec.decisions).toEqual([]);
+    }
+  });
+
   it('changes a decision in place, keeping the comment on it', () => {
     const root = copyProject(DOGWALK);
     writeDecisions(loadSpec(root), loadSpec(root).spec.decisions);

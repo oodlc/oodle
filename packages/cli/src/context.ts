@@ -10,6 +10,7 @@
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { agentModel, type Model, scriptedModel } from '@oodle/compile';
+import { type AgentRunner, claudeAgent } from '@oodle/generator';
 import { type Config, loadConfig, SPEC_DIR } from '@oodle/spec';
 
 export const EXIT = { ok: 0, failed: 1, usage: 2, needsPerson: 3 } as const;
@@ -39,6 +40,8 @@ export interface Ctx {
   /** True when a person is at the keyboard: stdin and stdout are terminals, and OODLE_AGENT isn't set. */
   tty: boolean;
   model(): Model;
+  /** What writes the app. Tests pass one that copies a hand-written app. */
+  builder(): { runner: AgentRunner; install?: boolean };
   /** The .oodle/ working folder (gitignored). */
   work(...parts: string[]): string;
   print(human: string): void;
@@ -71,6 +74,7 @@ export function context(opts: { root?: string; json?: boolean }, needSpec = true
       model ??= process.env.OODLE_SCRIPTED_MODEL ? scripted(process.env.OODLE_SCRIPTED_MODEL) : agentModel({ model: config.model });
       return model;
     },
+    builder: () => ({ runner: claudeAgent({ model: config.model }) }),
     work: (...parts) => {
       const p = join(root, '.oodle', ...parts);
       mkdirSync(dirname(p), { recursive: true });

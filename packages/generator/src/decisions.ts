@@ -2,7 +2,8 @@
  * Decisions the generator proposed while it built, against the ones already in the spec. A cheap
  * pass first (same words, or nearly, about the same things); a model judges only the near
  * matches. A proposal that contradicts a pinned decision is never merged: it becomes a
- * `decision_moved` gap for a person, and the build is blocked.
+ * `decision_moved` gap for a person, and the build is blocked. A held decision is still a question
+ * (0032), so a proposal that answers it either way isn't new and doesn't block: it is noted.
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -87,18 +88,37 @@ export interface Sorted {
   duplicates: { proposal: Proposal; of: string }[];
   /** Would change a pinned decision: each becomes a decision_moved gap. */
   moved: { proposal: Proposal; pinned: Decision; reason: string }[];
+  /** The opposite of a held decision: the same open question, answered the other way. */
+  opposed: { proposal: Proposal; of: string }[];
 }
 
 const Judgement = z.strictObject({ verdict: z.enum(['same', 'contradicts', 'different']), reason: z.string() });
 
+const compare = (model: Model, existing: Decision, p: Proposal) =>
+  model.json({
+    label: 'judge decision',
+    system: 'You compare two decisions about how an app behaves. Answer with JSON only.',
+    prompt: `Existing decision (${existing.status === 'held' ? 'not settled yet' : 'pinned'}): ${existing.text}\nProposed decision: ${p.text}\n\nAre they the same behavior, does the proposal contradict the existing one (a build following it would break the existing one), or are they about different things?`,
+    schema: Judgement,
+  });
+
 export async function sortProposals(proposals: Proposal[], existing: Decision[], opts: { buildId: string; model?: Model }): Promise<Sorted> {
-  const out: Sorted = { fresh: [], duplicates: [], moved: [] };
+  const out: Sorted = { fresh: [], duplicates: [], moved: [], opposed: [] };
   const known = existing.filter((d) => d.status !== 'dont_care');
   for (const p of proposals) {
     const id = decisionId(p.text);
-    const exact = known.find((d) => d.id === id || d.text.trim().toLowerCase() === p.text.toLowerCase());
+    const exact = known.find((d) => decisionId(d.text) === id);
     if (exact) {
       out.duplicates.push({ proposal: p, of: exact.id });
+      continue;
+    }
+    // A decision keeps its id when a person changes its text. A proposal with that id is the choice
+    // they changed, coming back: never a duplicate of what they changed it to, however it reads.
+    const changed = known.find((d) => d.id === id && d.status !== 'held');
+    if (changed) {
+      const j = opts.model ? await compare(opts.model, changed, p) : undefined;
+      if (j?.verdict === 'same') out.duplicates.push({ proposal: p, of: changed.id });
+      else out.moved.push({ proposal: p, pinned: changed, reason: j?.reason ?? 'it is the choice that was changed' });
       continue;
     }
     const near = known
@@ -113,13 +133,9 @@ export async function sortProposals(proposals: Proposal[], existing: Decision[],
         break;
       }
       if (!opts.model) continue;
-      const j = await opts.model.json({
-        label: 'judge decision',
-        system: 'You compare two decisions about how an app behaves. Answer with JSON only.',
-        prompt: `Existing decision (pinned): ${d.text}\nProposed decision: ${p.text}\n\nAre they the same behavior, does the proposal contradict the existing one (a build following it would break the existing one), or are they about different things?`,
-        schema: Judgement,
-      });
+      const j = await compare(opts.model, d, p);
       if (j.verdict === 'same') out.duplicates.push({ proposal: p, of: d.id });
+      else if (j.verdict === 'contradicts' && d.status === 'held') out.opposed.push({ proposal: p, of: d.id });
       else if (j.verdict === 'contradicts' && (d.status === 'pinned' || d.status === 'rule')) out.moved.push({ proposal: p, pinned: d, reason: j.reason });
       else continue;
       placed = true;

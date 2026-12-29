@@ -9,12 +9,14 @@
  * - "Either is fine" is a decision with status `dont_care`: verify skips it, and the gaps check
  *   doesn't raise its gap again.
  * - "Not a real difference" adds the gap to the ignore list.
+ * - A held decision (0032) takes neither of those two: it is a choice that was made, and someone has
+ *   to agree to it or say what it should be. However it is answered, the decision stops being held.
  *
  * Then the gap is marked applied (or dismissed) and, in a git repository, committed as
  * `oodle: apply g_… (<who>)`. A person's answer always wins over an agent's; the answer it
  * replaces goes in the gap's history. Applying the same inbox answer twice does nothing.
  */
-import { type Answer, addIgnore, type Gap, gapPath, readGap, writeGap } from '@oodle/gaps';
+import { type Answer, addIgnore, type Gap, gapPath, isHeld, readGap, writeGap } from '@oodle/gaps';
 import { appendToList, type Decision, decisionId, loadSpec, writeConstraints, writeDecisions } from '@oodle/spec';
 import { commit } from './git.ts';
 
@@ -42,11 +44,14 @@ export function applyAnswer(root: string, gapId: string, answer: Answer, answere
   const gap = readGap(root, gapId);
   if (!gap) throw new AnswerRefused(`No gap ${gapId} in oodle/gaps/.`);
   if (answer.id && gap.answer?.id === answer.id && (gap.status === 'applied' || gap.status === 'dismissed')) return { gap, changed: [], already: true };
+  if (isHeld(gap) && !isPerson(answeredBy)) throw new AnswerRefused(`${gapId} holds a serious decision for a person; ${answeredBy} can't answer it.`);
   if (gap.route === 'human' && !isPerson(answeredBy))
     throw new AnswerRefused(`${gapId} needs a person's answer (route: human); ${answeredBy} can't answer it.`);
   if (gap.answered_by && (gap.status === 'applied' || gap.status === 'answered') && isPerson(gap.answered_by) && !isPerson(answeredBy)) {
     throw new AnswerRefused(`${gapId} was answered by ${gap.answered_by}; a person's answer always wins over an agent's.`);
   }
+  if (isHeld(gap) && (answer.dismiss || answer.dont_care || answer.option === 'dont_care'))
+    throw new AnswerRefused(`${gapId} holds a serious decision: keep it, or say what it should be instead.`);
   const at = opts.at ?? new Date().toISOString();
   const loaded = loadSpec(root);
   const changed: string[] = [];
@@ -127,6 +132,17 @@ export function applyAnswer(root: string, gapId: string, answer: Answer, answere
   } else {
     throw new AnswerRefused('An answer is an option, a text, dont_care or dismiss.');
   }
+
+  // A rule or a constraint answered it, so there is no decision left to hold.
+  if (isHeld(gap) && loaded.spec.decisions.some((d) => d.from_gap === gap.id && d.status === 'held'))
+    changed.push(
+      rel(
+        writeDecisions(
+          loaded,
+          loaded.spec.decisions.filter((d) => !(d.from_gap === gap.id && d.status === 'held')),
+        ),
+      ),
+    );
 
   const history = [...(gap.history ?? [])];
   if (gap.answer && gap.answered_by && (gap.status === 'applied' || gap.status === 'answered')) {

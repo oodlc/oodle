@@ -17,6 +17,24 @@ export const gapById = (id: string): PushedGap => {
   if (!g) throw new Error(`no fixture gap ${id}`);
   return g;
 };
+/** A serious choice a build made, as the CLI pushes it (0032). */
+export const HELD = 'g_4e1d00aa';
+export const heldGap = (): PushedGap => {
+  const g = gapById('g_2c81d0e5');
+  Object.assign(g, { id: HELD, content_hash: 'ch_4e1d00aa_1' });
+  Object.assign(g.body, {
+    id: HELD,
+    kind: 'held_decision',
+    tier: 'decided',
+    question: 'The spec doesn\'t say, and the build chose: "Walkers see every address". Should it?',
+    options: [
+      { id: 'a', label: 'Keep it', becomes: { decision: 'Walkers see every address' } },
+      { id: 'b', label: 'Do this instead', becomes: { decision: 'Walkers never see addresses' } },
+    ],
+  });
+  Object.assign(g.body.evidence, { touches: ['privacy'], undo: 'impossible once seen', worse_with: ['Nobody is told'] });
+  return g;
+};
 export const SORT = 'g_7f3a91c2';
 export const PERMISSION = 'g_2c81d0e5';
 export const WORDING = 'g_9d04b7aa';

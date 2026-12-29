@@ -52,9 +52,11 @@ Generates the app with Claude Code in `.oodle/builds/<specHash[:8]>-<seed>/app/`
 
 1. checks the spec copy is untouched, there is no `blocked.yaml`, and the code is deterministic;
 2. verifies it;
-3. if it passes, adds the decisions it made to `oodle/decisions.yaml`.
+3. if it passes, weighs the decisions it made, holds the serious ones for a person, and adds the rest to `oodle/decisions.yaml`.
 
-A proposed decision that contradicts a pinned one becomes a `decision_moved` gap and fails the build. A passing build of the same spec and seed is reused unless `--force`. `--from` starts from a previous build, for an incremental change; the gaps check never uses it.
+A decision is serious when it can't be cheaply undone after release, affects someone's privacy, access, money or data, and might reasonably have gone another way ([0032](decisions/0032-serious-decisions-wait-for-a-person.md)). It is written with status `held`, and its question goes in `oodle/gaps/`. While one is held, `oodle build` exits 3 and `oodle export` refuses. When the check can't run, every decision it would have weighed is held; run the command again and it is asked again.
+
+A proposed decision that contradicts a pinned one becomes a `decision_moved` gap and fails the build. A passing build of the same spec and seed is reused unless `--force`; decisions it made that the spec doesn't have are listed. `--from` starts from a previous build, for an incremental change; the gaps check never uses it.
 
 The manifest (`manifest.json`) records the agent's turns, tokens, cost and time.
 
@@ -72,13 +74,18 @@ An `unchecked` constraint or decision is a warning. The report goes to `.oodle/b
 
 ### `oodle export <buildId> <dir>`
 
-Copies a build's app out of `.oodle/builds/`.
+Copies a build's app out of `.oodle/builds/`. Refused:
+
+- with exit 3, while any decision in the spec is held;
+- with exit 1, when the build does something a person was asked about and answered differently, or made decisions nobody weighed. Build again.
 
 ## Gaps and answers
 
 ### `oodle gaps [--journeys-only] [--scope intent:<id>] [--a <dir> --b <dir>]`
 
 Builds twice (seeds 1 and 2; both must pass verify), runs both through the journeys and the exploration plan, and writes one question per user-visible difference to `oodle/gaps/`. It exits 0 and says "builds agree" when no gap is open. `--a`/`--b` diff two app folders instead of building.
+
+Decisions both builds made join the spec, unless they are serious: agreeing isn't approval. A serious decision is held whether one build made it or both. A difference whose answer would be a serious choice goes to a person, not to the local agent.
 
 ### `oodle answer <gapId> --option <id> | --text "<rule>" [--target decision|domain_rule|constraint] | --dont-care | --dismiss [--reason "<why>"]`
 
@@ -87,7 +94,7 @@ Answers a gap and applies it to the spec in a commit, `oodle: apply g_… (<who>
 - **At a terminal**, you answer as `person:<git user.email>`, for any route.
 - **Without one**, it counts as an agent: only gaps routed to agents, and with `--reason`.
 
-Anything that writes the declared tier (a constraint, a domain rule, a persona's cannot) needs a person.
+Anything that writes the declared tier (a constraint, a domain rule, a persona's cannot) needs a person. So does a held decision, and `--dont-care` and `--dismiss` don't answer one: keep it, or say what it should be instead.
 
 ### `oodle answer --auto`
 
@@ -95,7 +102,7 @@ The local agent answers every open gap routed to agents, choosing the option mos
 
 ### `oodle status`
 
-Open gaps by route and tier, unchecked constraints and decisions, the latest build, and whether the builds agree on the current spec.
+Open gaps by route and tier, held decisions, unchecked constraints and decisions, the latest build, and whether the builds agree on the current spec.
 
 ## Intents
 
@@ -109,7 +116,7 @@ Intents, their status, who approved them, and whether the approval is stale.
 
 ### `oodle intent review <id> [--a <dir> --b <dir>]`
 
-Applies the intent's changes to a scratch copy of the spec, builds it twice, and raises the gaps in the scenarios the change reaches, marked with the intent. Status becomes `in_review`.
+Applies the intent's changes to a scratch copy of the spec, builds it twice, and raises the gaps in the scenarios the change reaches, and every serious decision either build made, marked with the intent. Status becomes `in_review`.
 
 ### `oodle intent approve <id> [--reject] [--note "<note>"]`
 

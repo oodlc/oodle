@@ -135,7 +135,7 @@ const Decision = z.object({
   text: z.string(),                          // in the spec's own words
   about: z.array(z.string()).default([]),    // refs: "entity:walk", "journey:first-booking", "screen:walks"
   source: z.enum(['generator', 'person']),
-  status: z.enum(['pinned', 'rule', 'dont_care']),
+  status: z.enum(['pinned', 'rule', 'dont_care', 'held']),   // held: waits for a person (0032)
   created_by_build: z.string().optional(),
   answered_by: z.string().optional(),        // identity of the person, when source = person
   from_gap: z.string().optional(),
@@ -247,7 +247,7 @@ Two sources, merged:
 
 Dedupe proposed decisions against existing ones with a cheap similarity pass (normalized text + `about` overlap), then an LLM judge only for near matches. A proposed decision that **contradicts** a pinned one is not merged: it becomes a gap with `kind: decision_moved`, which blocks the build (README rule: the generator never changes a decision silently).
 
-New, non-contradicting decisions are appended to `oodle/decisions.yaml` with `source: generator, status: pinned` only after the build passes `verify`. Granularity guidance for the prompt and the dedupe step: one decision per user-noticeable behavior, phrased so a non-engineer can agree or disagree with it. Record an ADR if you change this.
+New, non-contradicting decisions that aren't serious (0032) are appended to `oodle/decisions.yaml` with `source: generator, status: pinned` only after the build passes `verify`. Granularity guidance for the prompt and the dedupe step: one decision per user-noticeable behavior, phrased so a non-engineer can agree or disagree with it. Record an ADR if you change this.
 
 ---
 
@@ -393,7 +393,7 @@ A raw diff produces many differences with one cause (a different sort order chan
 ```yaml
 id: g_7f3a91c2
 status: open                 # open | answered | dismissed | applied
-kind: sort_order             # sort_order | format | permission | rule | extra_element | wording | pagination | decision_moved | other
+kind: sort_order             # sort_order | format | permission | rule | extra_element | wording | pagination | decision_moved | held_decision | other
 tier: decided                # decided | declared (section 8)
 route: agent                 # agent | human
 spec_hash: 9c1e…

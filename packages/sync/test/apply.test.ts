@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { readGap, readIgnore } from '@oodle/gaps';
-import { loadSpec } from '@oodle/spec';
+import { type Gap, readGap, readIgnore } from '@oodle/gaps';
+import { loadSpec, writeDecisions } from '@oodle/spec';
 import { describe, expect, it } from 'vitest';
 import { AnswerRefused, applyAnswer, recordApplied } from '../src/index.ts';
 import { log, PERMISSION, repo, SORT, WORDING, withGaps } from './helpers.ts';
@@ -112,5 +112,70 @@ describe('a refused answer', () => {
     expect(() => applyAnswer(root, mixed.id, { option: 'a', reason: 'x' }, 'agent:claude@local')).toThrow(/only a person may do/);
     expect(readFileSync(join(root, 'oodle/decisions.yaml'), 'utf8')).toBe(before);
     expect(readGap(root, mixed.id)?.status).toBe('open');
+  });
+});
+
+describe('a held decision', () => {
+  const HELD: Gap = {
+    ...WORDING,
+    id: 'g_0000000a',
+    kind: 'held_decision',
+    route: 'human',
+    options: [
+      { id: 'a', label: 'Keep it', becomes: { decision: 'Walkers see every address' } },
+      { id: 'b', label: 'Do this instead', becomes: { decision: 'Walkers never see addresses' } },
+    ],
+  };
+  const withHeld = (gap = HELD) => {
+    const root = repo();
+    const loaded = loadSpec(root);
+    writeDecisions(loaded, [
+      ...loaded.spec.decisions,
+      {
+        id: 'd_0000000a',
+        text: 'Walkers see every address',
+        about: [],
+        source: 'generator',
+        status: 'held',
+        touches: ['privacy'],
+        undo: 'impossible',
+        from_gap: HELD.id,
+      },
+    ]);
+    withGaps(root, gap);
+    return root;
+  };
+  const last = (root: string) => loadSpec(root).spec.decisions.at(-1);
+  const ada = 'person:ada@example.com';
+
+  it('becomes a pinned decision of the person who answered, with nothing left of the hold', () => {
+    const root = withHeld();
+    applyAnswer(root, HELD.id, { option: 'b' }, ada);
+    expect(last(root)).toEqual({
+      id: 'd_0000000a',
+      text: 'Walkers never see addresses',
+      about: ['entity:walk', 'screen:walks'],
+      source: 'person',
+      status: 'pinned',
+      answered_by: ada,
+      from_gap: HELD.id,
+    });
+  });
+
+  it('is gone when a rule or a constraint answers it', () => {
+    for (const target of ['domain_rule', 'constraint'] as const) {
+      const root = withHeld();
+      const before = loadSpec(root).spec.decisions.length;
+      applyAnswer(root, HELD.id, { text: 'An address is private', target }, ada);
+      expect(loadSpec(root).spec.decisions).toHaveLength(before - 1);
+    }
+  });
+
+  it('cannot be shrugged off, or answered by an agent even when its file says agents may', () => {
+    const root = withHeld({ ...HELD, route: 'agent' });
+    expect(() => applyAnswer(root, HELD.id, { dont_care: true }, ada)).toThrow(/keep it, or say/);
+    expect(() => applyAnswer(root, HELD.id, { dismiss: true }, ada)).toThrow(/keep it, or say/);
+    expect(() => applyAnswer(root, HELD.id, { option: 'a', reason: 'x' }, 'agent:claude@local')).toThrow(/for a person/);
+    expect(last(root)?.status).toBe('held');
   });
 });

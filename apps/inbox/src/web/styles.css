@@ -238,6 +238,24 @@ ul.rows li {
   padding-left: 1.25rem;
 }
 
+.stakes {
+  margin: 1rem 0;
+}
+
+.stakes dt {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.stakes dd {
+  margin: 0 0 0.6rem;
+}
+
+.stakes ul {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
 .answered {
   margin: 1rem 0;
 }

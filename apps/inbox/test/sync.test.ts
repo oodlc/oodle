@@ -1,7 +1,23 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { AnswerResponse, GapDetailResponse, PushedGap } from '../src/shared/protocol.ts';
 import { REOPEN_NOTE } from '../src/worker/sync.ts';
-import { as, CANCEL_FEE, CANCEL_RULE, dogwalk, gapById, mockAccessJwks, PERMISSION, rows, SORT, setupProject, sync, syncRaw, WORDING } from './helpers.ts';
+import {
+  as,
+  CANCEL_FEE,
+  CANCEL_RULE,
+  dogwalk,
+  gapById,
+  HELD,
+  heldGap,
+  mockAccessJwks,
+  PERMISSION,
+  rows,
+  SORT,
+  setupProject,
+  sync,
+  syncRaw,
+  WORDING,
+} from './helpers.ts';
 
 beforeAll(mockAccessJwks);
 
@@ -28,6 +44,17 @@ describe('sync: pushing gaps', () => {
     expect((await gapRow(project, SORT))?.status).toBe('applied');
     expect((await gapRow(project, CANCEL_RULE))?.intent_id).toBe(CANCEL_FEE);
     expect(await eventTypes(project)).toEqual(expect.arrayContaining(['gap.created', 'gap.settled_locally', 'intent.created']));
+  });
+
+  it('takes a held decision with what is at stake, and only for people', async () => {
+    const { project, token } = await setupProject();
+    await sync(project, token, { push: { gaps: [heldGap()] } });
+    const row = await gapRow(project, HELD);
+    expect(row?.status).toBe('open');
+    expect(JSON.parse(row?.body_json ?? '{}').evidence).toMatchObject({ touches: ['privacy'], undo: 'impossible once seen', worse_with: ['Nobody is told'] });
+    const forAgents = heldGap();
+    forAgents.body.route = 'agent';
+    expect((await syncRaw(project, token, { push: { gaps: [forAgents] } })).status).toBe(400);
   });
 
   it('touches nothing when the content hash is unchanged', async () => {

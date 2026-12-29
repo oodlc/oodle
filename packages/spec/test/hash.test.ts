@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { loadSpec, specHash } from '../src/index.ts';
+import { type Decision, loadSpec, specHash } from '../src/index.ts';
 import { copyProject, DOGWALK, edit, README_EXAMPLE } from './helpers.ts';
 
 /** The hash before and after an edit to a scratch copy of the example. */
@@ -67,5 +67,12 @@ describe('specHash', () => {
       ),
     );
     expect(specHash(loadSpec(root).spec)).toBe(before);
+  });
+
+  it("doesn't change when a decision is held, and does when a person settles it", () => {
+    const { spec } = loadSpec(DOGWALK);
+    const held: Decision = { id: 'd_1', text: 'Everyone sees everything', about: [], source: 'generator', status: 'held' };
+    expect(specHash({ ...spec, decisions: [...spec.decisions, held] })).toBe(specHash(spec));
+    expect(specHash({ ...spec, decisions: [...spec.decisions, { ...held, status: 'pinned' }] })).not.toBe(specHash(spec));
   });
 });

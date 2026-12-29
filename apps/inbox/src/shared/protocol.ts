@@ -10,7 +10,18 @@
 export type GapFileStatus = 'open' | 'answered' | 'dismissed' | 'applied';
 /** What the inbox stores: the file's statuses, plus `superseded` once a gaps run no longer raises it. */
 export type GapStatus = GapFileStatus | 'superseded';
-export type GapKind = 'sort_order' | 'format' | 'permission' | 'rule' | 'extra_element' | 'wording' | 'pagination' | 'decision_moved' | 'other';
+export type GapKind =
+  | 'sort_order'
+  | 'format'
+  | 'permission'
+  | 'rule'
+  | 'extra_element'
+  | 'wording'
+  | 'pagination'
+  | 'decision_moved'
+  /** A serious choice a build made, held until a person agrees to it or changes it (decision 0032). Always for people. */
+  | 'held_decision'
+  | 'other';
 export type Tier = 'decided' | 'declared';
 export type Route = 'agent' | 'human';
 
@@ -28,6 +39,10 @@ export type Evidence = {
   scenario_text?: string;
   a: EvidenceSide;
   b: EvidenceSide;
+  /** Held decisions only: what the choice touches, what undoing it would take, and what makes it worse. */
+  touches?: string[];
+  undo?: string;
+  worse_with?: string[];
 };
 
 export type GapOption = {

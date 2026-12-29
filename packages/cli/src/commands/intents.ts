@@ -9,8 +9,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { compile, readCompiled, type Vocabulary } from '@oodle/compile';
 import { cluster, diffRuns } from '@oodle/diff';
-import { raiseGaps, readGaps } from '@oodle/gaps';
-import { build, claudeAgent } from '@oodle/generator';
+import { raiseGaps, readGaps, weigh } from '@oodle/gaps';
+import { build } from '@oodle/generator';
 import type { Scenario, ScenarioResult } from '@oodle/sim';
 import {
   applyChanges,
@@ -24,11 +24,13 @@ import {
   SPEC_DIR,
   specHash,
   writeChanges,
+  writeDecisions,
   writeIntent,
 } from '@oodle/spec';
 import { type Approval, commit, isRepo, listAt, noteSuperseded, repoPath, show, userEmail } from '@oodle/sync';
 import { type Finding, type IntentChecks, verify } from '@oodle/verify';
 import { CliError, type Ctx, done, EXIT, NeedsPerson } from '../context.ts';
+import { heldForIntent, type Side, settle, sideOf, sideOfDir } from './held.ts';
 
 // ── merged intents and what they add to a build ─────────────────────────────
 
@@ -233,7 +235,8 @@ export function intentList(ctx: Ctx): number {
 /**
  * Applies the changes to a scratch copy of the spec, builds it twice (or takes two builds given
  * with --a and --b), and runs the gaps check on the journeys and exploration the change reaches.
- * The gaps are raised for the intent, in the project.
+ * The gaps are raised for the intent, in the project. So are the serious decisions either build made,
+ * whether or not the builds agree on them: this is where people decide, before anything is merged.
  */
 export async function intentReview(ctx: Ctx, id: string, opts: { a?: string; b?: string }): Promise<number> {
   const { file, intent } = find(ctx, id);
@@ -248,6 +251,13 @@ export async function intentReview(ctx: Ctx, id: string, opts: { a?: string; b?:
     filter: (s) => !s.includes(`${SPEC_DIR}/gaps`) && !s.includes(`${SPEC_DIR}/intents`),
   });
   writeChanges(scratch, intent.changes, `from intent ${intent.id}`);
+  // What an earlier review of this intent asked and nobody answered yet, so it isn't asked again in other words.
+  const asked = heldForIntent(ctx, intent.id);
+  if (asked.length) {
+    const l = loadSpec(scratch);
+    const there = new Set(l.spec.decisions.map((d) => d.id));
+    writeDecisions(l, [...l.spec.decisions, ...asked.filter((d) => !there.has(d.id))]);
+  }
   ctx.print(`Reviewing ${intent.id}: compiling the changed spec…`);
   await compile(scratch, { model: ctx.model(), cap: ctx.config.explore.cap });
   const c = readCompiled(scratch);
@@ -265,19 +275,23 @@ export async function intentReview(ctx: Ctx, id: string, opts: { a?: string; b?:
   ];
 
   const sides: { label: string; results: ScenarioResult[] }[] = [];
+  const decided: Side[] = [];
   if (opts.a && opts.b) {
-    for (const dir of [opts.a, opts.b])
+    for (const dir of [opts.a, opts.b]) {
+      decided.push(await sideOfDir(ctx, dir, spec));
       sides.push({ label: `dir:${dir}`, results: (await verify(dir, { ...c, journeys: c.journeys, explore: c.explore }, { typecheck: false })).results });
+    }
   } else {
     for (const seed of [1, 2]) {
       const r = await build(scratch, {
         seed,
         vocab,
-        runner: claudeAgent({ model: ctx.config.model }),
+        ...ctx.builder(),
         model: ctx.model(),
         dir: join(ctx.root, '.oodle', 'builds'),
       });
       if (r.manifest.status !== 'built') throw new CliError(`A review build didn't build: ${r.manifest.problems.join('; ') || r.manifest.blocked}`);
+      decided.push(sideOf(r));
       sides.push({ label: `build:${r.buildId}`, results: (await verify(r.app, c, { typecheck: false })).results });
     }
   }
@@ -286,6 +300,7 @@ export async function intentReview(ctx: Ctx, id: string, opts: { a?: string; b?:
   const signatures = cluster(
     diffRuns({ scenarios, entities: Object.keys(spec.domain), entityOf: (x) => vocab.actions.find((a) => a.id === x)?.entity }, A.results, B.results),
   );
+  const change = `${intent.title}. ${intent.why}\n${intent.changes.map((ch) => `- ${JSON.stringify(ch)}`).join('\n')}`;
   const raised = await raiseGaps(ctx.root, signatures, {
     spec,
     vocab,
@@ -294,15 +309,17 @@ export async function intentReview(ctx: Ctx, id: string, opts: { a?: string; b?:
     foundIn: [A.label, B.label],
     config: ctx.config,
     model: ctx.model(),
+    weigh: (choices) => weigh(choices, { spec, vocab, model: ctx.model(), label: 'weigh gaps', change }),
     intentId: intent.id,
   });
   noteSuperseded(ctx.root, raised.superseded);
+  await settle(ctx, decided, { specRoot: scratch, vocab, intentId: intent.id, change, adopt: 'none' });
 
   writeIntent(ctx.root, file, { ...intent, status: intent.status === 'draft' || intent.status === 'rejected' ? 'in_review' : intent.status });
   commit(ctx.root, [SPEC_DIR], `oodle: review ${intent.id}`);
   const open = readGaps(ctx.root).filter((g) => g.intent_id === intent.id && g.status === 'open');
   ctx.print(
-    `${intent.id} is in review over ${scenarios.length} scenarios. ${open.length ? `${open.length} question${open.length === 1 ? '' : 's'} to answer before it can be approved:` : 'The two builds agree on everything it reaches.'}`,
+    `${intent.id} is in review over ${scenarios.length} scenarios. ${open.length ? `${open.length} question${open.length === 1 ? '' : 's'} to answer before it can be approved:` : 'The two builds agree on everything it reaches, and neither made a serious choice on its own.'}`,
   );
   for (const g of open) ctx.print(`  ${g.id} [${g.route}] ${g.question}`);
   return done(ctx, {

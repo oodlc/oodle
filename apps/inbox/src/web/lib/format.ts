@@ -14,6 +14,7 @@ const KINDS: Record<GapKind, string> = {
   wording: 'Wording',
   pagination: 'Paging',
   decision_moved: 'A pinned decision moved',
+  held_decision: 'A serious decision',
   other: 'Other',
 };
 export const kindLabel = (kind: string) => KINDS[kind as GapKind] ?? humanize(kind);
@@ -86,6 +87,13 @@ export function scenarioInWords(e: Pick<Evidence, 'scenario' | 'scenario_text'>)
   }
   return `${humanize(e.scenario.replace(/\//g, ' '))}.`;
 }
+
+/** What the two columns of a gap are. A held decision is one build's choice next to another it could have made. */
+export const sideLabels = (kind: string): [string, string] =>
+  kind === 'held_decision' ? ['What the build chose', 'What it could do instead'] : ['One build', 'The other build'];
+
+/** The answers that say "it doesn't matter" fit a difference between builds, not a serious choice. */
+export const canShrugOff = (kind: string) => kind !== 'held_decision';
 
 /** Sample values as a person would read them, one line each. */
 export function sampleLines(sample: unknown[] | undefined): string[] {

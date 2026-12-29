@@ -28,6 +28,17 @@ Not in two rounds.
 - Before the fix in 0024 (point 8), adopting build A's decisions before build B ran made B flag 2 of A's 27 as moved.
 - Proposals are mostly one behavior each, phrased as the guide asks ("A walker who isn't signed in is sent to the home screen"). Some are too fine, like individual error messages; those are what the gaps check then raises.
 
+## Which decisions are serious
+
+The check in 0032 needs a real model to be judged. What there is so far (2026-12-29), and it isn't much:
+
+- Seven separate Claude agents each got the check's exact prompt for one list, blind. Their answers went through the real code. Oodle's own path to its default model was not used: the session had no credentials for it.
+- **Member removal, five lists:** the private-documents choice was held in 5 of 5. Two to four decisions were held per list.
+- **Dog walks, two lists:** 4 held of 28, and 1 of 26. The spec's gate is three or fewer, so the first misses it. The four were about money: the price of an hour, refusing a late cancellation, who marks a walk done, and no email when an owner cancels.
+- The lists were written by hand, by the same assistant that wrote the check, so this shows it can work, not how often. One run each.
+
+`OODLE_EVAL=1 pnpm --filter @oodle/gaps test` runs the same lists through the default model.
+
 ## What counts as user-visible
 
 - **Clustering is the lever.** Signing wording gaps by place and sample gave 85 questions for one pair of builds. Signing them by the words only one side shows gave 24 (0023).

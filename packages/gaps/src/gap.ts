@@ -4,7 +4,18 @@
  */
 import { z } from 'zod';
 
-export const KINDS = ['sort_order', 'format', 'permission', 'rule', 'extra_element', 'wording', 'pagination', 'decision_moved', 'other'] as const;
+export const KINDS = [
+  'sort_order',
+  'format',
+  'permission',
+  'rule',
+  'extra_element',
+  'wording',
+  'pagination',
+  'decision_moved',
+  'held_decision',
+  'other',
+] as const;
 export const STATUSES = ['open', 'answered', 'dismissed', 'applied'] as const;
 
 /** What choosing an option writes to the spec. Only a person's answer may write the declared tier. */
@@ -55,6 +66,10 @@ export const Gap = z.looseObject({
   }),
   options: z.array(Option),
   intent_id: z.string().optional(),
+  /** Either answer would be a serious choice, so a person makes it. A later run doesn't take this back. */
+  serious: z.boolean().optional(),
+  /** A held decision the seriousness check couldn't weigh. The next run asks again. */
+  unjudged: z.boolean().optional(),
   answer: Answer.nullable().default(null),
   answered_by: z.string().nullable().default(null),
   answered_at: z.string().nullable().default(null),
@@ -76,6 +91,8 @@ export const GAP_KEYS = [
   'found_in',
   'about',
   'intent_id',
+  'serious',
+  'unjudged',
   'question',
   'evidence',
   'options',

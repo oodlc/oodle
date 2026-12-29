@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { readGaps } from '@oodle/gaps';
 import { loadSpec } from '@oodle/spec';
 import { afterEach, describe, expect, it } from 'vitest';
+import { verdicts } from '../../gaps/test/fixtures/decisions.ts';
 import { DOGWALK_A, DOGWALK_B, variant } from '../../sim/test/fixtures/variants.ts';
 import { git, oodle, project, scriptedAnswers } from './helpers.ts';
 
@@ -18,6 +19,8 @@ describe('the local loop on two hand-written builds', () => {
     const root = project();
     // The question writer and the tier fallback get no scripted answer, so they use their templates.
     process.env.OODLE_SCRIPTED_MODEL = scriptedAnswers(mkdtempSync(join(tmpdir(), 'oodle-ans-')), {
+      // Order and wording aren't serious; without a verdict they would go to a person.
+      weigh: verdicts(5),
       'answer gap': { option: 'a', reason: 'it matches the decisions already pinned' },
       // The decisions the answers pin are compiled into checks before the next run.
       'compile check': { check: { kind: 'unchecked', reason: 'recorded for the test' } },
@@ -71,6 +74,7 @@ describe('the local loop on two hand-written builds', () => {
 
   it('lets an agent answer one agent-routed gap, with a reason', async () => {
     const root = project();
+    process.env.OODLE_SCRIPTED_MODEL = scriptedAnswers(mkdtempSync(join(tmpdir(), 'oodle-ans-')), { weigh: verdicts(5) });
     await oodle(root, 'gaps', '--a', DOGWALK_A, '--b', B);
     const wording = readGaps(root).find((g) => g.kind === 'wording');
     const noReason = await oodle(root, 'answer', wording!.id, '--option', 'b');

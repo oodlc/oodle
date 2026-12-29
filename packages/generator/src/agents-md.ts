@@ -25,6 +25,7 @@ export function agentsMd(spec: Spec, vocab: Vocabulary, opts: AgentsMdOptions = 
     ),
   };
   const keep = spec.decisions.filter((d) => d.status === 'pinned' || d.status === 'rule');
+  const held = spec.decisions.filter((d) => d.status === 'held');
   const stack = spec.constraints.filter((c) => c.check === 'generator').map((c) => c.text);
 
   return `# Build this app
@@ -40,7 +41,7 @@ ${stringify(declared, { lineWidth: 0 }).trim()}
 ## Decisions you must keep exactly
 
 ${keep.length ? keep.map((d) => `- ${d.text}${d.status === 'rule' ? ' (a rule a person set)' : ''}`).join('\n') : '- (none yet)'}
-
+${held.length ? `\n## Not settled yet\n\nA person is deciding these. They are not requirements. If your app has to choose, choose, and write your choice in \`oodle/decisions.proposed.yaml\` even if it is the one listed here.\n\n${held.map((d) => `- ${d.text}`).join('\n')}\n` : ''}
 ## Rules
 
 1. Do not edit anything under \`oodle/\` except \`oodle/decisions.proposed.yaml\` (and \`oodle/blocked.yaml\` if you must stop).

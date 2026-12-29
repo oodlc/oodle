@@ -3,17 +3,20 @@ import type { GapRecord } from '../src/shared/protocol.ts';
 import {
   age,
   answerInWords,
+  canShrugOff,
   decisionEffect,
   describeChange,
   groupGaps,
+  kindLabel,
   matchRoute,
   openRaised,
   rulesOutLabel,
   sampleLines,
   scenarioInWords,
+  sideLabels,
   who,
 } from '../src/web/lib/format.ts';
-import { CANCEL_FEE, gapById, WORDING } from './helpers.ts';
+import { CANCEL_FEE, gapById, heldGap, WORDING } from './helpers.ts';
 
 describe('scenarios in plain words', () => {
   it('reads explore and journey ids', () => {
@@ -51,6 +54,16 @@ describe('samples and answers', () => {
     // Against a standing answer that pinned another decision.
     expect(decisionEffect(gap, 'a', { option: 'b' }).replaces).toBe('After booking, the owner sees the walker, the time and the price');
     expect(decisionEffect(gap, 'dont_care')).toEqual({});
+  });
+});
+
+describe('a held decision', () => {
+  it('is shown as a choice next to another one, with no way to shrug it off', () => {
+    expect(kindLabel('held_decision')).toBe('A serious decision');
+    expect(sideLabels('held_decision')).toEqual(['What the build chose', 'What it could do instead']);
+    expect(sideLabels('wording')).toEqual(['One build', 'The other build']);
+    expect([canShrugOff('held_decision'), canShrugOff('wording')]).toEqual([false, true]);
+    expect(decisionEffect(heldGap().body, 'b')).toEqual({ adds: 'Walkers never see addresses' });
   });
 });
 

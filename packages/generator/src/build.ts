@@ -18,7 +18,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statS
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Model, Vocabulary } from '@oodle/compile';
-import { declaredDiff, loadSpec, SPEC_DIR, type Spec, specHash } from '@oodle/spec';
+import { declaredDiff, type Judgement, loadSpec, SPEC_DIR, type Spec, specHash } from '@oodle/spec';
 import { copyTemplate } from '@oodle/template';
 import { determinismViolations } from '@oodle/verify';
 import { parse } from 'yaml';
@@ -43,8 +43,19 @@ export interface Manifest {
   proposedDecisions: Sorted;
   /** Set by the caller after verify. */
   verified?: boolean;
+  /**
+   * Set by the caller once the build's decisions were weighed (0032): the verdict on each fresh one,
+   * and what the build chose on every question that waited for a person. Absent means nobody looked.
+   */
+  weighed?: Weighed;
   /** Seconds the whole build took. */
   seconds: number;
+}
+
+export interface Weighed {
+  judged: Judgement[];
+  /** The held decision's id, and this build's own answer to it. */
+  held: { id: string; text: string }[];
 }
 
 export interface BuildOptions {
@@ -105,11 +116,14 @@ export async function build(root: string, opts: BuildOptions): Promise<BuildResu
       cpSync(join(dirname(dir), opts.from, 'app'), app, { recursive: true, filter: (src) => !/[/\\](node_modules|\.oodle|\.wrangler)([/\\]|$)/.test(src) });
     else copyTemplate(app);
     prepare(root, app, spec, opts);
+    writeFileSync(join(dir, GIVEN), JSON.stringify([...snapshot(join(root, SPEC_DIR), copied)]));
     writeFileSync(transcript, '');
     agent = await opts.runner({ cwd: app, prompt: PROMPT, transcript, model: opts.agentModel });
   }
-  // The spec copy must still be what the project's spec is, file for file.
-  const before = snapshot(join(root, SPEC_DIR), copied);
+  // The spec copy must still be what the agent was given, file for file. The project's own may have
+  // gained a held decision since, which doesn't change the build id.
+  const given = join(dir, GIVEN);
+  const before = existsSync(given) ? new Map(JSON.parse(readFileSync(given, 'utf8')) as [string, string][]) : snapshot(join(root, SPEC_DIR), copied);
 
   const problems: string[] = [];
   if (!agent.ok) problems.push(`the agent stopped: ${agent.error ?? 'unknown'}`);
@@ -243,6 +257,9 @@ function snapshot(dir: string, keep: (rel: string) => boolean = () => true): Map
   walk(dir);
   return out;
 }
+
+/** What the agent was given of oodle/, as hashes. Next to app/, where it can't write. */
+const GIVEN = 'spec-given.json';
 
 const AGENT_FILES = new Set(['decisions.proposed.yaml', 'blocked.yaml']);
 

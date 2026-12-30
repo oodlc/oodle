@@ -1,6 +1,6 @@
 # Oodle
 
-OODLC is a framework for building software in which people own the spec and agents own the code. Oodle is the tool that runs it.
+OODLC is a system of linked outcomes, from a company's mission down to its code. The part that links outcomes across a company is a design, and none of it is built yet. Oodle is the tool for one product: people own the spec and agents own the code.
 
 People manage the spec: what the app is for, who uses it, what it holds, what they go through and what must never happen. Code is generated from it and checked against it, and serious choices the spec left open wait for a person. Merge the intent, not the code.
 

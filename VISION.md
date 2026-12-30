@@ -2,7 +2,7 @@
 
 **Status:** the model, still open for discussion. The first slice is built: [README.md](README.md) says how to use it, and [docs/decisions/](docs/decisions/README.md) what was decided along the way. Oodle v0 is kept at tag `v0.19.0`; [0019](docs/decisions/0019-reset-the-spec-is-the-product.md) records why it was reset.
 
-**Two names.** OODLC is the framework: people own the spec, agents own the code, and nobody files a ticket or reads a diff to ship a change. Oodle is the tool that runs it. This page is the model behind both. Oodle doesn't cover the whole framework yet. Still planned: comparing open intents for conflicts, a second agent that looks for choices the builder didn't list, answers that settle a whole class of questions at once, changing the schema of an app that already holds real data, and watching the app after release.
+**Two names.** OODLC is a system of linked outcomes, from a company's mission down to its code. Outcomes inherit from the ones above them, and people manage the exceptions. The part that links outcomes across a company is a design, and none of it is built yet. Oodle is the tool for one product: people own the spec, agents own the code, and nobody files a ticket or reads a diff to ship a change. This page is the model behind Oodle, which doesn't cover every step yet. Still planned: comparing open intents for conflicts, a second agent that looks for choices the builder didn't list, answers that settle a whole class of questions at once, changing the schema of an app that already holds real data, and watching the app after release.
 
 ## The idea
 
